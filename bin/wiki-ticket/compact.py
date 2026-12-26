@@ -33,8 +33,9 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ulid  # noqa: E402
-from fold import fold, CLOSED_STATUSES, external_owners  # noqa: E402
-from render_roadmap import max_ev  # noqa: E402
+from fold import (fold, CLOSED_STATUSES, external_owners,  # noqa: E402
+                  position)
+from render_roadmap import max_ev, provenance_event  # noqa: E402
 
 
 def _now():
@@ -69,11 +70,14 @@ def _conflict_event(item, conflict):
     return ev
 
 
-def _item_events(item, through=None):
+def _item_events(item, through=None, not_done_at=""):
     """Snapshot plus any open conflicts, in fold order (snapshot, then conflicts)."""
-    events = [_snapshot(item, through)]
+    events = [_snapshot(item, through, not_done_at)]
     for c in item.get("_conflicts") or []:
-        events.append(_conflict_event(item, c))
+        copy = _conflict_event(item, c)
+        if through:
+            copy["through"] = through   # its place in the fold (fold.position)
+        events.append(copy)
     return events
 
 
@@ -86,7 +90,7 @@ def _lock_logs(todo_path):
     return fd
 
 
-def _snapshot(item, through=None):
+def _snapshot(item, through=None, not_done_at=""):
     """A snapshot of one item's folded state.
 
     `through` is the highest ev this compaction actually folded FOR THIS
@@ -95,12 +99,21 @@ def _snapshot(item, through=None):
     from branches this compaction never saw, and dropping those loses work.
     Kept top-level rather than inside `set`, so it never becomes item state
     and never reaches the verify comparison.
+
+    `not_done_at` is where the event stood that last left the item not done
+    (fold, close results, rule 2). An item that is not done needs none: its
+    snapshot is such an event itself.
     """
     snap = {"ev": ulid.new(), "ts": _now(), "actor": "compactor",
             "item": item["id"], "op": "snapshot",
             "set": {k: v for k, v in _public(item).items() if k != "id"}}
     if through:
         snap["through"] = through
+    # O-004: this compaction has marked every close that recorded no result
+    # (fold._update_close_entries). One by an older worklog has not, and lacks this.
+    snap["judged"] = True
+    if not_done_at and item.get("status") == "done":
+        snap["not_done_at"] = not_done_at
     sha = ulid.git_commit()
     if sha:
         snap["git"] = sha
@@ -114,6 +127,22 @@ def _compact_line(watermark):
     if sha:
         line["git"] = sha
     return line
+
+
+def _stamp_provenance(events, prov):
+    """Carry the folded log's provenance on every line this run writes (#201).
+
+    Derived docs read `generated_at` and `git_hash` off the newest event
+    (render_roadmap.provenance_event). A snapshot's own ULID and sha are
+    the compaction's, so without this the roadmap would move on every
+    compaction although no item changed. Returns the same list.
+    """
+    if prov:
+        for e in events:
+            e["prov_ev"] = prov["ev"]
+            if prov.get("git"):
+                e["prov_git"] = prov["git"]
+    return events
 
 
 def _dump(events):
@@ -265,34 +294,28 @@ def _evict_done(done_text, folded_items, ages, cap, now):
     return _dump(kept), _dump(archived)
 
 
-def _prune_archive_text(text, drop_ids, path):
-    """Archive lines minus `drop_ids`, minus anything that does not parse
-    (fold ignores it and step 9 forbids writing it back), minus older
-    duplicate snapshots of one item (newest ev wins). Never drops state that
-    the fold still needs: step 8 verifies the result."""
-    parsed = []
+def _prune_archive_text(text, drop_ids, path, arriving=""):
+    """Archive lines minus `drop_ids`, minus anything that does not parse (the
+    fold ignores it and step 9 forbids writing it back), and minus the same
+    line twice. `arriving` is what this run adds to the archive.
+
+    Every snapshot stays, also one that says what another one says. A branch
+    may still bring an update that names it as its `base`, a close that it
+    undoes, or a state from before it. This reads each line once and folds
+    nothing (test_retention)."""
+    kept, seen = [], set(arriving.splitlines())
     for line in text.splitlines():
-        if not line.strip():
+        if not line.strip() or line in seen:
             continue
+        seen.add(line)
         try:
-            e = json.loads(line)
+            event = json.loads(line)
         except json.JSONDecodeError:
             print(f"compact: dropping unparseable line from {path}: {line!r}",
                   file=sys.stderr)
             continue
-        if e.get("item") in drop_ids:
-            continue
-        parsed.append((line, e))
-    newest = {}
-    for _line, e in parsed:
-        if e.get("op") == "snapshot" and e.get("item"):
-            if e.get("ev", "") > newest.get(e["item"], ""):
-                newest[e["item"]] = e["ev"]
-    kept = []
-    for line, e in parsed:
-        if e.get("op") == "snapshot" and newest.get(e.get("item")) != e.get("ev"):
-            continue
-        kept.append(line + "\n")
+        if not isinstance(event, dict) or event.get("item") not in drop_ids:
+            kept.append(line + "\n")
     return "".join(kept)
 
 
@@ -392,6 +415,7 @@ def _compact_locked(todo_path, done_path, archive_path):
     watermark = max_ev([todo_path, done_path, archive_path])  # step 2
     if watermark is None:
         return None
+    prov = provenance_event([todo_path, done_path, archive_path])
 
     before = fold([todo_path, done_path, archive_path])      # step 1
     raw_todo = _raw_lines(todo_path)
@@ -407,9 +431,15 @@ def _compact_locked(todo_path, done_path, archive_path):
         for _line, e in _raw_lines(path):
             if e is None or e.get("op") == "compact":
                 continue
-            iid, ev = e.get("item"), e.get("ev")
-            if iid and ev and ev > per_item.get(iid, ""):
-                per_item[iid] = ev
+            if e.get("op") == "conflict" and e.get("actor") == "compactor":
+                continue  # a copy of a conflict that its snapshot covers
+            # A snapshot stands for the events it folded, not for the time it
+            # was written. Counting that time would drop a branch's change
+            # made between two compactions.
+            if e.get("item") and e.get("ev"):
+                stands_for = position(e)[0]
+                if stands_for > per_item.get(e["item"], ""):
+                    per_item[e["item"]] = stands_for
 
     open_items, closed_items = [], []                  # step 3: partition
     for item in sorted(before.items.values(), key=lambda i: i["id"]):
@@ -418,6 +448,11 @@ def _compact_locked(todo_path, done_path, archive_path):
         (closed_items if item.get("status") in CLOSED_STATUSES
          else open_items).append(item)
     open_ids = {i["id"] for i in open_items}
+    # Step 6 drops an open item's lines from the other logs. After a merge of
+    # two compactions they can hold a close result that todo.jsonl lacks.
+    if todo_idle:
+        alone = fold([todo_path]).items
+        todo_idle = all(alone.get(i["id"]) == i for i in open_items)
 
     if todo_idle:
         todo_text = None  # leave todo.jsonl bytes alone
@@ -426,14 +461,17 @@ def _compact_locked(todo_path, done_path, archive_path):
         todo_events = []
         for i in open_items:
             todo_events.extend(_item_events(i, per_item.get(i["id"])))
-        todo_text = _dump(todo_events + [_compact_line(watermark)])
+        todo_text = _dump(_stamp_provenance(
+            todo_events + [_compact_line(watermark)], prov))
 
     # steps 5+6: new done = old lines minus open items, plus snapshots for
     # newly-closed items not already there with identical state, plus watermark.
     # done+archive: an archived item with identical state is not "fresh", or
     # every archived item would come back into done.jsonl each active night.
-    done_state = {iid: _public(i)
-                  for iid, i in fold([done_path, archive_path]).items.items()}
+    done_before = fold([done_path, archive_path])
+    done_state = {iid: _public(i) for iid, i in done_before.items.items()}
+    done_conflicts = {iid: i.get("_conflicts")
+                      for iid, i in done_before.items.items()}
     original_done = ""
     if os.path.exists(done_path):
         with open(done_path, encoding="utf-8") as fh:
@@ -451,11 +489,16 @@ def _compact_locked(todo_path, done_path, archive_path):
     fresh = []
     if not todo_idle:
         for i in closed_items:
-            if done_state.get(i["id"]) != _public(i) or i.get("_conflicts"):
-                fresh.extend(_item_events(i, per_item.get(i["id"])))
-    fresh_ids = {e.get("item") for e in fresh}
-    done_text = "".join(kept) + _dump(fresh + ([_compact_line(watermark)]
-                                               if not todo_idle else []))
+            # A later `not_done_at` is not in the item's state, and a close
+            # that merges in after this run still needs it.
+            if done_state.get(i["id"]) != _public(i) \
+                    or done_conflicts.get(i["id"]) != i.get("_conflicts") \
+                    or (before.not_done_at.get(i["id"], "")
+                        > done_before.not_done_at.get(i["id"], "")):
+                fresh.extend(_item_events(i, per_item.get(i["id"]),
+                                          before.not_done_at.get(i["id"])))
+    done_text = "".join(kept) + _dump(_stamp_provenance(
+        fresh + ([_compact_line(watermark)] if not todo_idle else []), prov))
 
     # step 7: evict old closed snapshots into archive.jsonl
     ages, cap = _retention_config(_config_path(todo_path))
@@ -466,13 +509,9 @@ def _compact_locked(todo_path, done_path, archive_path):
         with open(archive_path, encoding="utf-8") as fh:
             existing_archive = fh.read()
     original_archive = existing_archive
-    # Drop from the archive: reopened items, items refreshed into done this
-    # run, and items being archived again now (newest snapshot wins).
-    new_ids = {json.loads(l).get("item") for l in newly_archived.splitlines()
-               if l.strip()}
-    existing_archive = _prune_archive_text(existing_archive,
-                                           open_ids | fresh_ids | new_ids,
-                                           archive_path)
+    # Drop from the archive: reopened items, and lines that are there twice.
+    existing_archive = _prune_archive_text(
+        existing_archive, open_ids, archive_path, newly_archived)
     archive_text = existing_archive + newly_archived
 
     if (todo_text is None and done_text == original_done
@@ -517,7 +556,7 @@ def _merge_watermark(raw_by_path):
     return max(marks) if marks else None
 
 
-def check_resurrection(todo_path, done_path):
+def check_resurrection(todo_path, done_path, archive_path=None):
     """Bug #243: fold.apply_watermark already drops any raw event at/below a
     compact watermark, so a union merge that resurrects those lines corrupts
     no state the fold reports -- only the file shrinks back to its
@@ -532,14 +571,21 @@ def check_resurrection(todo_path, done_path):
     a compaction genuinely removed, back in the file, making it grow to its
     pre-compaction size again.
 
+    #117 (US-040): the archive's snapshots cover items too. The fold reads
+    archive.jsonl, so an event for an item closed long ago and archived is
+    dropped just as surely; without this it passed the check and vanished.
+    The archive is read for coverage only; its own lines are never flagged.
+
     Returns a list of problem strings; empty means clean."""
     raw = {p: _raw_lines(p) for p in (todo_path, done_path)}
     wm = _merge_watermark(raw)
     if wm is None:
         return []  # never compacted -- nothing to resurrect
+    archive_path = archive_path or _archive_path(todo_path)
+    archived = _raw_lines(archive_path) if os.path.exists(archive_path) else []
 
     covered = {}
-    for lines in raw.values():
+    for lines in list(raw.values()) + [archived]:
         for _line, e in lines:
             if e is None or e.get("op") != "snapshot":
                 continue
@@ -619,6 +665,30 @@ def _events_at(cwd, rev, relpath):
     return out
 
 
+HELD_OPS = ("update", "link", "checkpoint")
+
+
+def late_decision(event, ms=None):
+    """HH-S-017, #117: a change that reached a closed item, held as a decision.
+
+    The change is not applied and not dropped. The fold files it under
+    `_conflicts` as field `late:<ev>`, which no ordinary write names, so it
+    stays open until `worklog resolve --field late:<ev>` decides it. An
+    archived item is closed like any other."""
+    change = {k: event[k] for k in ("set", "add", "del") if event.get(k)}
+    ev = {"ev": ulid.new(ms) if ms else ulid.new(), "ts": _now(),
+          "actor": "combine", "item": event["item"], "op": "conflict",
+          "rescued_from": event["ev"],
+          "set": {"field": "late:" + event["ev"], "kind": "late",
+                  "op": event.get("op") or "", "change": change,
+                  "by": event.get("actor") or "", "at": event.get("ts") or "",
+                  "ev": event["ev"]}}
+    sha = ulid.git_commit()
+    if sha:
+        ev["git"] = sha
+    return ev
+
+
 def _reissue(event, ms):
     """Replay `event` as a fresh event above the watermark.
 
@@ -632,7 +702,39 @@ def _reissue(event, ms):
     for field in ("set", "add", "del"):
         if event.get(field):
             fresh[field] = event[field]
+    # The result of a close names its event. With the old id it would look
+    # like an earlier close, which the item's own create then undid.
+    results = (event.get("add") or {}).get("close_results")
+    if isinstance(results, list):
+        fresh["add"] = dict(event["add"], close_results=[
+            dict(r, ev=fresh["ev"]) if isinstance(r, dict)
+            and isinstance(r.get("ev"), str)
+            and r["ev"] in (event["ev"], event.get("rescued_from"))
+            else r for r in results])
+    if event.get("again"):
+        fresh["again"] = True
     return fresh
+
+
+def _closed_items(event_lists, archive_path):
+    """Ids the given events (plus the archive on disk) fold to closed."""
+    import tempfile
+    paths = []
+    try:
+        for events in event_lists:
+            fd, path = tempfile.mkstemp(suffix=".jsonl")
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                for e in events:
+                    fh.write(json.dumps(e, separators=(",", ":"), sort_keys=True) + "\n")
+            paths.append(path)
+        if os.path.exists(archive_path):
+            paths.append(archive_path)
+        r = fold(paths)
+    finally:
+        for path in paths:
+            if path != archive_path:
+                os.unlink(path)
+    return {i["id"] for i in r.closed_items()}
 
 
 def merge_rescue(todo_path=".work/todo.jsonl", done_path=".work/done.jsonl"):
@@ -692,6 +794,21 @@ def merge_rescue(todo_path=".work/todo.jsonl", done_path=".work/done.jsonl"):
     ids_in = lambda rev: {e["ev"] for p in paths for e in at[(rev, p)] if "ev" in e}
     base_ids, keep_ids = ids_in(base), ids_in(keep)
 
+    # #117: an item the compacted side has closed, archived or not, does not
+    # take a late change silently. The change is held as a decision instead
+    # of being re-issued onto the closed item.
+    closed = _closed_items([at[(keep, p)] for p in paths],
+                           _archive_path(todo_path))
+
+    # A line newer than what its item's snapshot folded is already where the
+    # fold wants it (fold.apply_watermark), so it keeps its id.
+    folded_up_to = {}
+    for p in paths:
+        for e in at[(keep, p)]:
+            if e.get("op") == "snapshot":
+                folded_up_to[e.get("item")] = max(
+                    folded_up_to.get(e.get("item"), ""), e.get("through") or wm)
+
     rescued, dropped, new_text = [], 0, {}
     for p in paths:
         lines = [json.dumps(e, separators=(",", ":"), sort_keys=True)
@@ -722,9 +839,17 @@ def merge_rescue(todo_path=".work/todo.jsonl", done_path=".work/done.jsonl"):
         start = int(time.time() * 1000)
         moved = set()
         for n, e in enumerate(sorted(carried, key=lambda x: x.get("ev", ""))):
-            above = e.get("op") == "snapshot" or e.get("ev", "") > wm
+            late = e.get("item") in closed and e.get("op") in HELD_OPS
+            above = e.get("op") == "snapshot" or e.get("ev", "") > (
+                wm if late else folded_up_to.get(e.get("item"), wm))
             if above and e.get("item") not in moved:
                 lines.append(json.dumps(e, separators=(",", ":"), sort_keys=True))
+                continue
+            if late:
+                held = late_decision(e, start + n)
+                moved.add(e.get("item"))
+                rescued.append((e["ev"], held["ev"], e["item"], "held: " + e["op"]))
+                lines.append(json.dumps(held, separators=(",", ":"), sort_keys=True))
                 continue
             fresh = _reissue(e, start + n)
             moved.add(e.get("item"))
@@ -763,6 +888,8 @@ def merge_rescue(todo_path=".work/todo.jsonl", done_path=".work/done.jsonl"):
             for _line, e in _raw_lines(tmp[p]):
                 if not e or "item" not in e or "ev" not in e:
                     continue
+                if e.get("op") == "conflict" and e.get("rescued_from"):
+                    continue  # #117: a held late change is a decision, not a replay
                 seen.setdefault(e["item"], []).append(
                     (e["ev"], e.get("rescued_from", e["ev"])))
         for item, evs in seen.items():

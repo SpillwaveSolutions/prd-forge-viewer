@@ -270,13 +270,19 @@ def record(key: str, fields: Dict[str, Any], actor: str, op: str = "publish") ->
 MANIFEST = "docs/.index/publish-manifest.json"
 
 
-def plan(manifest: Dict[str, Any], ledger: Optional[Dict[str, Dict[str, Any]]] = None) -> Dict[str, Any]:
+def plan(manifest: Dict[str, Any],
+         ledger: Optional[Dict[str, Dict[str, Any]]] = None,
+         hand_written: Iterable[str] = ()) -> Dict[str, Any]:
     """Frozen-guard + render-hash skip. The wiki-publish dispatcher.
 
     Skip uses render_hash (a frozen page's banner can move while the source
     does not). The frozen guard uses source_hash (body hash from the
     manifest): if a frozen page's prose changed since last publish, that is
     a frozen-doc edit — stop, do not publish.
+
+    A page in `hand_written` is always skipped, before the frozen guard:
+    people write it on the wiki, and the generated one would replace their
+    text.
     """
     ledger = ledger if ledger is not None else load()
     publish: List[Dict[str, Any]] = []
@@ -301,6 +307,9 @@ def plan(manifest: Dict[str, Any], ledger: Optional[Dict[str, Dict[str, Any]]] =
             continue
         key = page.get("wiki_key")
         if not key:
+            continue
+        if key in hand_written:
+            skip.append({"wiki_key": key, "reason": "hand-written on the wiki"})
             continue
         entry = ledger.get(key) or {}
         src_hash = page.get("source_hash")
