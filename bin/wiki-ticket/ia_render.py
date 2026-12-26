@@ -118,7 +118,9 @@ def banner(rec, by_key):
     Wraps _banner_text so banner links get flavor-translated too: banners
     reach the reader through the MANIFEST, not through `rendered`, so the
     boundary in render_all() never sees them."""
-    return _links(_banner_text(rec, by_key))
+    # Live pages take this banner from the manifest. An em dash here is
+    # what wiki-plan publishes; the reader-facing line stays ASCII.
+    return _links(_banner_text(rec, by_key)).replace("\u2014", ":")
 
 
 PLAN_STATE = {"completed": "completed plan",
@@ -739,7 +741,8 @@ def build_manifest(records, rendered, items=None):
     # regenerates and byte-compares this file, so a HEAD-derived value would
     # differ from the committed one on the very next run. Omitted when the
     # log carries no sha; never written empty.
-    top = render_roadmap.top_event(render_roadmap.PATHS)
+    top = render_roadmap.provenance_event(
+        list(render_roadmap.PATHS) + list(render_roadmap.ARCHIVE_PATHS))
     if top and top.get("git"):
         out["git_hash"] = top["git"]
     return out
@@ -756,7 +759,7 @@ def build_aliases(records):
 def render_all():
     """-> ({filename: content}, manifest, aliases, graph)."""
     records = ia.build_records()
-    fr = fold((".work/todo.jsonl", ".work/done.jsonl"))
+    fr = fold(ia.LOG_PATHS)
     graph = ia_graph.build_graph(records, fr.items)
     fwd, back = ia_graph.build_adjacency(graph)
     rendered = {

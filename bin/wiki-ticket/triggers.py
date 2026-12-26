@@ -38,9 +38,12 @@ EVENTS = (
 DEFAULTS: Dict[str, Tuple[str, ...]] = {
     "plan-capture": ("ticket-sync", "wiki-publish:plans"),
     "pr-open": ("pr-description",),
-    "pr-merge": ("roadmap-render", "ticket-sync:close"),
+    # #190: a merge compacts; the roadmap regenerates on demand and at
+    # release. Compaction leaves it as it was, except for the ticket links
+    # that a sync in the same run records (sync_owner: ci).
+    "pr-merge": ("compact", "ticket-sync:close"),
     "release": (
-        "design-doc", "code-walkthrough", "user-guide", "readme",
+        "roadmap-render", "design-doc", "code-walkthrough", "user-guide", "readme",
         "wiki-publish", "ticket-sync",
     ),
     "status-report": ("wiki-publish:status",),
@@ -223,7 +226,7 @@ def has(event: str, action: str, path: str = CONFIG) -> bool:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    """stdlib entry so `python3 bin/triggers.py plan-capture` works in tests."""
+    """stdlib entry so `python3 bin/wiki-ticket/triggers.py plan-capture` works in tests."""
     args = list(sys.argv[1:] if argv is None else argv)
     path = CONFIG
     if "--config" in args:

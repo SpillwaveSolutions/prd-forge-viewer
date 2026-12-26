@@ -21,7 +21,9 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from canonical import HASH_FIELDS, canonical_hash
-from fold import external_owners
+import checkpoint
+import readiness
+from fold import OPEN_STATUSES, external_owners
 
 BIN = os.path.dirname(os.path.abspath(__file__))
 SYNC_STATE = ".work/sync-state.json"
@@ -64,9 +66,27 @@ CAPABILITIES_SCHEMA = {
             "description": "Canonical field -> platform mapping, or the string \"unsupported\" (dispatcher reports drift, never errors).",
             "type": "object"
         },
-        "max_title": {"type": "integer"}
+        "max_title": {"type": "integer"},
+        "resume_here_readback": {
+            "type": "boolean",
+            "description": "True when the tracker keeps a Resume here section a person can edit, so the dispatcher reads it back before each push. Absent or false skips read-back."
+        },
+        "fresh_listing": {
+            "type": "boolean",
+            "description": "True when `pull --since <rev> --fresh` lists tickets without the tracker's search index, so a ticket another run just made is visible. The dispatcher uses it for the duplicate check after a create (FR-018). Absent or false uses the ordinary listing."
+        },
+        "listing_cap": {
+            "type": "integer",
+            "description": "The most tickets one `pull --since` can return without `--fresh`. A listing that long, whatever it holds, makes the dispatcher say duplicates could not be checked. Absent means no cap."
+        }
     }
 }
+
+
+def resume_here_readback(caps):
+    """True when the adapter declares the tracker's Resume here section can
+    be read back (#177). The dispatcher never branches on a tracker name."""
+    return caps.get("resume_here_readback") is True
 
 
 class ContractError(Exception):
@@ -162,6 +182,17 @@ def resolve_adapter():
         return None
 
 
+def tracker_editor(before, remote_block):
+    """US-041 / #180. Who edited the tracker's Resume here text: the account
+    the adapter reports, else the name the block's who line shows marked
+    unverified, else the tracker. Never the worker."""
+    editor = str((before or {}).get("edited_by") or "").strip()
+    if editor:
+        return editor
+    named, _when = checkpoint.block_who_when(remote_block)
+    return "%s %s" % (named, checkpoint.UNVERIFIED) if named else "tracker"
+
+
 def ticketing_config(config_path=".work/config.yml"):
     """The `ticketing:` block of .work/config.yml as {key: str}. Scalar
     children only; a missing file or block is {}. Keys this module reads:
@@ -190,7 +221,7 @@ def ticketing_config(config_path=".work/config.yml"):
 
 
 CI_OWNED_REFUSAL = ("sync: this repo is CI-owned (ticketing.sync_owner: ci); a "
-                    "manual push can race the post-merge job. Pass --force to "
+                    "manual push can race the worklog-compact job. Pass --force to "
                     "push anyway. --report, --explain, and --pull-only stay open.")
 
 
@@ -246,6 +277,8 @@ class Dispatcher:
         # #385: first-class drift, reported even on --push-only.
         self.unmarked = []          # (key, title, system)
         self.remote_closed = []     # (iid, key, title)
+        self.closed_over = {}       # US-042: parent iid -> what was not ready
+        self.foreign = []           # US-041: marker on a ticket not linked
         self.skip_push_ids = set()  # do not push; would rewrite a closed remote
         # #412: marker probe. What the remote already holds for each ULID,
         # filled by observe_remote before any push decision is made.
@@ -255,6 +288,14 @@ class Dispatcher:
         self.probe_hits = set()     # iids whose key came only from the probe
         self.unlinked_ids = set()   # deliberate unlink: the probe must not undo it
         self.probe_guard_said = False
+        # FR-018: the duplicate check at the end of the run.
+        self.listed = None          # the opening listing, or None if it failed
+        self.listed_at = time.monotonic()  # when that listing was asked for
+        self.unread_lines = 0       # listing lines that did not parse
+        self.created_here = {}      # iid -> the create response of this run
+        self.closed_here = set()    # keys this run closed
+        self.duplicates = []        # (iid, title, survivor, why, rows)
+        self.unchecked = []         # why duplicates could not be checked
 
     # --- state (.work/sync-state.json, per-clone) ---
 
@@ -316,6 +357,34 @@ class Dispatcher:
             return str(probed)
         return None
 
+    def linked_key(self, iid, item):
+        """The ticket this item is linked to, or None.
+
+        Only the log's link and this clone's own last push count. Unlike
+        remembered_key this never trusts the marker probe: a ticket that
+        merely carries the marker is not thereby the item's ticket.
+        """
+        ext = item.get("external") or {}
+        if ext.get("key"):
+            return str(ext["key"])
+        prev = self.state.get("items", {}).get(iid, {}).get("last_pushed_key")
+        return str(prev) if prev else None
+
+    def foreign_marker(self, iid, key, linked):
+        """Name a ticket that carries an item's marker but is not its
+        linked ticket. Nothing from it is ingested."""
+        if linked:
+            line = ("ticket %s carries the marker of %s, whose linked ticket "
+                    "is %s; nothing ingested from %s"
+                    % (key, iid[:8], linked, key))
+        else:
+            line = ("ticket %s carries the marker of %s, which is linked to "
+                    "no ticket; nothing ingested from %s"
+                    % (key, iid[:8], key))
+        if line not in self.foreign:
+            self.foreign.append(line)
+            self.note(line)
+
     def is_dirty(self, iid, h, ext):
         """Content changed, OR the ticket this item points at changed.
 
@@ -333,9 +402,83 @@ class Dispatcher:
         now = str(ext["key"]) if ext.get("key") else None
         return prev is not None and prev != now
 
-    def record_push(self, iid, h, key):
-        self.item_state(iid).update({"last_pushed_hash": h,
-                                     "last_pushed_key": str(key) if key else None})
+    def record_push(self, iid, h, key, body=None, rev=None):
+        fields = {"last_pushed_hash": h,
+                  "last_pushed_key": str(key) if key else None}
+        # HH-T-004-1: the block hash from this successful push is the baseline
+        # the next sync compares. A later both-sides change is a conflict.
+        if body is not None:
+            fields["resume_here_hash"] = checkpoint.block_hash(
+                checkpoint.resume_block(body))
+            if rev:
+                fields["resume_here_rev"] = rev
+        state = self.item_state(iid)
+        # A recorded Resume here choice has been written. Later syncs compare
+        # hashes again, including a section that goes missing after this push.
+        state.pop("resume_here_choice", None)
+        state.update(fields)
+
+    def resume_both_sides(self, item, key, payload_item):
+        """HH-T-004-1. Both the tracker block and the local checkpoint differ
+        from the hash stored at the last successful push. Record both texts,
+        authors, and times, and do not write the tracker. One side matching
+        the stored hash is not this conflict."""
+        if not key:
+            return False
+        stored = (self.state.get("items", {}).get(item["id"], {}) or {}).get(
+            "resume_here_hash")
+        if not stored or str(key) not in self.remote_before:
+            return False
+        before = self.remote_before.get(str(key)) or {}
+        local_block = checkpoint.resume_block(payload_item.get("body") or "")
+        if "resume_here" in before:
+            remote_block = before.get("resume_here") or ""
+        else:
+            remote_block = checkpoint.resume_block(before.get("body") or "")
+        if (checkpoint.block_hash(local_block) == stored
+                or checkpoint.block_hash(remote_block) == stored):
+            # HH-T-004-2: the tracker block still matches the stored hash, so
+            # this update writes the worker's checkpoint and opens no conflict.
+            return False
+        # #180: the author is the editor the tracker reports, as keep-next
+        # uses. The block's own who line is text anyone can type, so it
+        # only names an author marked unverified.
+        _named, remote_when = checkpoint.block_who_when(remote_block)
+        remote_who = tracker_editor(before, remote_block)
+        # Council F3: record whether the tracker itself reported the editor.
+        # Only then may resolve treat that editor as a sponsor.
+        verified = bool(str((before or {}).get("edited_by") or "").strip())
+        rev = ((before.get("external") or {}).get("rev") or "")
+        if not remote_when:
+            remote_when = rev
+        rec = checkpoint.latest(item) or {}
+        local_who = (rec.get("recorded_by") or "").strip()
+        local_when = (rec.get("recorded_at") or "").strip()
+        if not self.dry_run:
+            self.worklog(
+                "conflict", item["id"], "--field", "resume_here",
+                "--local", local_block, "--remote", remote_block,
+                "--remote-rev", remote_when or rev or "unknown",
+                "--local-by", local_who, "--local-at", local_when,
+                "--remote-by", remote_who, "--remote-at", remote_when,
+                *(["--remote-verified"] if verified else []),
+                fatal=False)
+            self.counts["conflicts"] += 1
+        print("conflict: Resume here on %s" % key)
+        print("  tracker %s %s" % (remote_who, remote_when))
+        if remote_block:
+            print("  %s" % remote_block)
+            missing = ""
+        else:
+            print("  The Resume here section is missing.")
+            missing = " The Resume here section is missing."
+        print("  worker %s %s" % (local_who, local_when))
+        print("  %s" % local_block)
+        print("  tracker text unchanged")
+        self.note("conflict: Resume here on %s.%s Tracker %s %s. Worker %s %s. "
+                  "The tracker text is unchanged."
+                  % (key, missing, remote_who, remote_when, local_who, local_when))
+        return True
 
     # --- process seams ---
 
@@ -420,6 +563,13 @@ class Dispatcher:
         out.setdefault("type", item.get("level", item.get("type")) or "task")
         if caps["types"].get(out["type"]) is None:
             out["type"] = "story" if caps["types"].get("story") is not None else "task"
+        # The Resume here block is part of the pushed body, not a new hash
+        # field. HASH_FIELDS stays as it is. A checkpoint change still dirties
+        # the item because the rendered body changed.
+        block = checkpoint.resume_here(item)
+        if block:
+            prose = checkpoint.strip_resume(out.get("body") or "")
+            out["body"] = (prose + "\n\n" + block).strip() if prose else block
         return out
 
     # --- push side ---
@@ -470,19 +620,25 @@ class Dispatcher:
                     "worklog sync: %d tickets reported gone and not one "
                     "adapter call has succeeded — the project itself is "
                     "probably unreachable, not the tickets. Nothing was "
-                    "changed. Check WORKLOG_TICKET_PROJECT and the tracker "
-                    "credentials, then re-run." % len(self.pending_gone))
+                    "changed. The ticket was not updated and the local "
+                    "checkpoint is unchanged. Check WORKLOG_TICKET_PROJECT "
+                    "and the tracker credentials, then re-run."
+                    % len(self.pending_gone))
             self.note("%s: ticket %s reported gone remotely — not retried "
                       "automatically; run `worklog unlink %s` to clear the "
                       "link and file a fresh one" % (iid[:8], key, iid))
             self.counts["deferred"] += 1
         elif rc == 4:
-            self.note("rate limited on %s; deferred after 3 retries" % iid[:8])
+            self.note("rate limited on %s; deferred after 3 retries. "
+                      "The ticket was not updated and the local checkpoint "
+                      "is unchanged." % iid[:8])
             self.counts["deferred"] += 1
         elif rc == 5:
             self.remote_conflict(item)
         else:
-            self.note("adapter error (exit %d) on %s; continuing" % (rc, iid[:8]))
+            self.note("adapter error (exit %d) on %s. The ticket was not "
+                      "updated and the local checkpoint is unchanged."
+                      % (rc, iid[:8]))
         return False
 
     def remote_conflict(self, item):
@@ -554,9 +710,9 @@ class Dispatcher:
 
     # --- overwrite reporting (#238) ---
 
-    # What a reader would notice being replaced on a live ticket. Deliberately
-    # not every ingest field: `body` is long enough to bury the line that
-    # matters, and this exists to make damage visible at a glance.
+    # Short fields a reader notices at a glance (#238). Ticket text and the
+    # Resume here section are compared beside these (HH-T-006-1 / FR-006),
+    # split so a long description does not hide the section.
     OVERWRITE_FIELDS = ("title", "status", "priority", "milestone", "assignee")
 
     def _keys_at_risk(self, items, caps, keys, blocked):
@@ -576,7 +732,13 @@ class Dispatcher:
                 continue
             h = canonical_hash(self.outbound(item, caps))
             forced = bool(keys) and (item["id"] in keys or key in keys)
-            if self.is_dirty(item["id"], h, ext) or forced:
+            # HH-T-005-1: a clean item can still carry a tracker correction of
+            # the next action. Read those tickets too, when the adapter
+            # declares resume_here_readback (GitHub Issues and the fake).
+            stored = (self.state.get("items", {}).get(item["id"], {}) or {}).get(
+                "resume_here_hash")
+            read_back = resume_here_readback(caps) and stored
+            if self.is_dirty(item["id"], h, ext) or forced or read_back:
                 at_risk.append(str(key))
         return at_risk
 
@@ -626,9 +788,143 @@ class Dispatcher:
             old, new = before.get(f), payload_item.get(f)
             if old != new:
                 changed.append("%s: %r -> %r" % (f, old, new))
+        old_body = before.get("body") or ""
+        new_body = payload_item.get("body") or ""
+        old_text = checkpoint.strip_resume(old_body)
+        new_text = checkpoint.strip_resume(new_body)
+        if old_text != new_text:
+            changed.append("ticket text: %r -> %r" % (old_text, new_text))
+        if "resume_here" in before:
+            old_resume = before.get("resume_here") or ""
+        else:
+            old_resume = checkpoint.resume_block(old_body)
+        new_resume = checkpoint.resume_block(new_body)
+        if old_resume != new_resume:
+            changed.append("Resume here: %r -> %r" % (old_resume, new_resume))
         if changed:
             self.overwrites.append("%s (%s): %s"
                                    % (key, iid[:8], "; ".join(changed)))
+
+    def keep_tracker_next(self, item, key, caps):
+        """HH-T-005-1. The worker has not changed the checkpoint, and the
+        tracker block differs only in the next-action line. Keep that text
+        in the checkpoint and do not write the tracker.
+
+        Only for an adapter that declares resume_here_readback (#177).
+        A missing block is a conflict in missing_resume.
+        """
+        if not resume_here_readback(caps):
+            return False
+        stored = (self.state.get("items", {}).get(item["id"], {}) or {}).get(
+            "resume_here_hash")
+        if not stored or str(key) not in self.remote_before:
+            return False
+        before = self.remote_before.get(str(key)) or {}
+        local_block = checkpoint.resume_here(item) or ""
+        if checkpoint.block_hash(local_block) != stored:
+            return False
+        if "resume_here" in before:
+            remote_block = before.get("resume_here") or ""
+        else:
+            remote_block = checkpoint.resume_block(before.get("body") or "")
+        if (not remote_block
+                or checkpoint.block_hash(remote_block) == stored):
+            return False
+        text = checkpoint.only_next_action(local_block, remote_block)
+        if not text:
+            return False
+        rec = checkpoint.latest(item) or {}
+        old = ((rec.get("next") or {}).get("text") or "").strip()
+        sentence = ("read the tracker's next action on %s: %r -> %r. "
+                    "The tracker text is unchanged." % (key, old, text))
+        if self.dry_run:
+            print("would " + sentence)
+            self.note("would " + sentence)
+            return False
+        # US-041: the editor is the tracker account the adapter reports.
+        # An adapter that cannot say falls back to the name the block shows,
+        # marked unverified, or to the tracker; never to the worker.
+        editor = tracker_editor(before, remote_block)
+        copied = checkpoint.adopt_next_action(rec, text, edited_by=editor)
+        if not copied:
+            return False
+        was_clean = canonical_hash(self.outbound(item, caps)) == (
+            (self.state.get("items", {}).get(item["id"], {}) or {}).get(
+                "last_pushed_hash"))
+        if self.worklog("keep-next", item["id"], "--text", text,
+                        "--edited-by", editor, fatal=False) is None:
+            self.note("could not keep the tracker's next action on %s"
+                      % key)
+            return False
+        item.setdefault("checkpoint_history", []).append(copied)
+        payload = self.outbound(item, caps)
+        if was_clean:
+            rev = ((before.get("external") or {}).get("rev") or "")
+            self.record_push(item["id"], canonical_hash(payload), key,
+                             body=payload.get("body") or "", rev=rev or None)
+        else:
+            self.item_state(item["id"])["resume_here_hash"] = (
+                checkpoint.block_hash(checkpoint.resume_block(
+                    payload.get("body") or "")))
+        print(sentence)
+        self.note(sentence)
+        return True
+
+    def missing_resume(self, item, key, caps):
+        """HH-T-005-2. The block was pushed, the worker has not changed the
+        checkpoint, and the tracker section is gone. Open a conflict and do
+        not write a fresh block over the gap.
+
+        A snapshot that did not return the key is not a missing section.
+        Only for an adapter that declares resume_here_readback (#177).
+        """
+        if not resume_here_readback(caps):
+            return False
+        # A recorded choice is how a missing section gets onto the tracker.
+        # Until that push lands, do not open the same conflict again.
+        if (self.state.get("items", {}).get(item["id"], {}) or {}).get(
+                "resume_here_choice"):
+            return False
+        stored = (self.state.get("items", {}).get(item["id"], {}) or {}).get(
+            "resume_here_hash")
+        # A push that never wrote a block stores the hash of "". That is not
+        # a section someone deleted.
+        if (not stored or stored == checkpoint.block_hash("")
+                or str(key) not in self.remote_before):
+            return False
+        before = self.remote_before.get(str(key)) or {}
+        local_block = checkpoint.resume_here(item) or ""
+        if (not local_block
+                or checkpoint.block_hash(local_block) != stored):
+            return False
+        if "resume_here" in before:
+            remote_block = before.get("resume_here") or ""
+        else:
+            remote_block = checkpoint.resume_block(before.get("body") or "")
+        if remote_block:
+            return False
+        rec = checkpoint.latest(item) or {}
+        local_who = (rec.get("recorded_by") or "").strip()
+        local_when = (rec.get("recorded_at") or "").strip()
+        rev = ((before.get("external") or {}).get("rev") or "")
+        if not self.dry_run:
+            self.worklog(
+                "conflict", item["id"], "--field", "resume_here",
+                "--local", local_block, "--remote", "",
+                "--remote-rev", rev or "unknown",
+                "--local-by", local_who, "--local-at", local_when,
+                "--remote-by", "tracker", "--remote-at", rev,
+                fatal=False)
+            self.counts["conflicts"] += 1
+        print("conflict: Resume here missing on %s" % key)
+        print("  The Resume here section is missing.")
+        print("  worker %s %s" % (local_who, local_when))
+        print("  %s" % local_block)
+        print("  tracker text unchanged")
+        self.note("conflict: Resume here missing on %s. The Resume here "
+                  "section is missing. Worker %s %s. tracker text unchanged."
+                  % (key, local_who, local_when))
+        return True
 
     def push_items(self, items, caps, keys):
         if keys:
@@ -678,9 +974,20 @@ class Dispatcher:
                           % (iid[:8], gone_key, iid))
                 continue
             closed = item.get("status") in CLOSED_STATUSES
+            key = self.remembered_key(iid, ext)
+            choice = (self.state.get("items", {}).get(iid, {}) or {}).get(
+                "resume_here_choice") or {}
+            if choice and not closed:
+                print(checkpoint.choice_report(
+                    choice.get("by") or "", choice.get("reason") or ""))
+                if choice.get("refused"):
+                    print(choice["refused"])
+            if not closed and key and self.missing_resume(item, key, caps):
+                continue
+            if not closed and key:
+                self.keep_tracker_next(item, key, caps)
             payload_item = self.outbound(item, caps)
             h = canonical_hash(payload_item)
-            key = self.remembered_key(iid, ext)
             relink = bool(key) and not ext.get("key")
             forced = bool(keys) and (iid in keys or ext.get("key") in keys
                                      or (key in keys if key else False))
@@ -731,6 +1038,7 @@ class Dispatcher:
                                   % iid[:8])
                         continue
                     self.record_link(iid, caps["system"], key, resp)
+                    self.created_here[iid] = resp
                     self.counts["created"] += 1
                 else:
                     if self.dry_run:
@@ -779,6 +1087,7 @@ class Dispatcher:
                             resp = {}
                         self.record_link(iid, caps["system"], key, resp)
                     self.record_push(iid, h, key)
+                    self.closed_here.add(str(key))
                     self.counts["closed"] += 1
                 continue
 
@@ -788,12 +1097,16 @@ class Dispatcher:
                 # A create here is exactly how the duplicates were minted.
                 if not self.probe_guard_said:
                     self.note("marker probe failed and this clone has no push "
-                              "memory; not creating tickets this run")
+                              "memory; not creating tickets this run. The "
+                              "ticket was not updated and the local checkpoint "
+                              "is unchanged.")
                     self.probe_guard_said = True
                 continue
             payload = {"op": op, "key": key,
                        "marker": caps["marker"]["template"].replace("{ulid}", iid),
                        "item": payload_item}
+            if op == "update" and self.resume_both_sides(item, key, payload_item):
+                continue
             if self.dry_run:
                 print("would %s %s%s" % (op, iid[:8],
                                          " -> %s" % key if key else ""))
@@ -817,6 +1130,7 @@ class Dispatcher:
                     continue
                 pushed_key = resp["key"]
                 self.record_link(iid, caps["system"], pushed_key, resp)
+                self.created_here[iid] = resp
                 self.counts["created"] += 1
             else:
                 self.counts["updated"] += 1
@@ -825,7 +1139,9 @@ class Dispatcher:
                     self.record_link(iid, caps["system"], pushed_key, resp)
                     if iid in self.probe_hits:
                         self.counts["relinked"] += 1
-            self.record_push(iid, h, pushed_key)
+            self.record_push(iid, h, pushed_key,
+                             body=payload_item.get("body") or "",
+                             rev=(resp or {}).get("rev"))
         # The push loop is over, so the abort can no longer fire: whatever is
         # still buffered is what this run really means to record.
         self.commit_gone()
@@ -879,6 +1195,7 @@ class Dispatcher:
         self.adapter_ok = True   # a clean pull proves the project is reachable
         max_rev = cursor
         ingest_failed = False
+        pulled_closed = []
         for raw in p.stdout.splitlines():
             if not raw.strip():
                 continue
@@ -907,6 +1224,13 @@ class Dispatcher:
                 self.note("pull: key %s carries unknown item %s"
                           % (ext.get("key"), iid[:8]))
                 continue
+            # US-041 (#118): a marker is only a claim. Text, status and a
+            # close come only from the item's own linked ticket; any other
+            # ticket that carries the marker is named and read as data.
+            linked = self.linked_key(iid, local)
+            if linked is None or str(ext.get("key")) != linked:
+                self.foreign_marker(iid, ext.get("key"), linked)
+                continue
             last = self.last_pushed(iid)
             if canonical_hash(line) == last:
                 continue  # echo of our own push (spec §10.3)
@@ -916,6 +1240,17 @@ class Dispatcher:
             # add/del is future work; INGEST_FIELDS only.
             changed = [f for f in INGEST_FIELDS
                        if f in line and line[f] != mapped_local.get(f)]
+            if "status" in changed and line["status"] == "done":
+                # The first listing missed this close: it failed, was capped,
+                # or the ticket closed since. `close` records what the close
+                # rested on, and an ingest cannot (O-004).
+                changed.remove("status")
+                if local.get("status") not in CLOSED_STATUSES:
+                    pulled_closed.append(
+                        (iid, str(ext.get("key")), local.get("title") or ""))
+                elif local["status"] != "done":
+                    self.note("%s: remote %s is done, and the item stays %s"
+                              % (iid[:8], ext.get("key"), local["status"]))
             if not changed:
                 continue
             both = last is not None and canonical_hash(mapped_local) != last
@@ -945,6 +1280,8 @@ class Dispatcher:
                 ing = ["ingest", iid, "--system", system,
                        "--key", str(ext.get("key")), "--rev", rev or "",
                        "--rev-ts-ms", str(rev_to_ms(rev))]
+                if line.get("edited_by"):
+                    ing += ["--edited-by", str(line["edited_by"])]
                 for f in changed:
                     ing += ["--set", "%s=%s" % (f, line[f])]
                 if self.worklog(*ing, fatal=False) is not None:
@@ -953,6 +1290,7 @@ class Dispatcher:
                     ingest_failed = True
                     self.note("pull: ingest failed on %s; cursor held"
                               % iid[:8])
+        self._close_pulled(caps, items, pulled_closed)
         # A --keys pull is a point query: do not move the since cursor.
         # A failed ingest must not advance it either, or that remote edit
         # is skipped until the ticket changes again.
@@ -963,6 +1301,86 @@ class Dispatcher:
             return
         if max_rev:
             self.state.setdefault("cursors", {})[system] = max_rev
+
+    def _add_waiting_closes(self, caps, items):
+        """Add to remote_closed the closes that failed in earlier runs, which
+        the state file keeps. Until such a close is settled the item is not
+        pushed, or its open status would overwrite the closed ticket.
+
+        Each ticket is read by key, because the pull's cursor is past it. The
+        close is dropped when the item is closed, gone, or no longer linked to
+        that ticket, or when the ticket was reopened. A ticket that cannot be
+        read, or that was not found, is named, and waits. Neither exit 3 nor an
+        empty answer proves that a ticket is gone (ADR-0004), so a person decides:
+        `worklog unlink` and `worklog close` both end the wait."""
+        waiting = self.state.get("unclosed") or {}
+        by_id = {i["id"]: i for i in items}
+        listed = {c[0] for c in self.remote_closed}
+        for iid, key in list(waiting.items()):
+            item = by_id.get(iid) or {}
+            if item.get("status", "done") in CLOSED_STATUSES \
+                    or self.linked_key(iid, item) != key:
+                del waiting[iid]
+                continue
+            self.skip_push_ids.add(iid)
+            if iid in listed or self.dry_run:
+                continue
+            one = "get" in caps["supports"]
+            p = self.run_adapter(*(["get", key] if one
+                                   else ["pull", "--keys", key]))
+            status, gone = None, p.returncode == 3
+            if p.returncode == 0:
+                # Some trackers answer for a deleted ticket with nothing.
+                gone = not p.stdout.strip()
+                try:
+                    rows = [json.loads(row) for row in (
+                        [p.stdout] if one else p.stdout.splitlines())
+                        if row.strip()]
+                    status = {str(row["external"]["key"]): row["status"]
+                              for row in rows}.get(key)
+                except (ValueError, KeyError, TypeError):
+                    pass
+            if status == "done":
+                self.remote_closed.append((iid, key, item.get("title") or ""))
+            elif status in OPEN_STATUSES:
+                del waiting[iid]
+                self.skip_push_ids.discard(iid)
+            elif gone:
+                self.note("%s: remote %s was not found, so its close still "
+                          "waits; not pushed — run `worklog unlink %s`, or "
+                          "`worklog close %s` (a sponsor's `--force` if it "
+                          "has no current evidence)" % (
+                              iid[:8], key, iid, iid))
+            elif status is not None:
+                self.note("%s: remote %s is now %s, which is not an open "
+                          "status, so its close still waits; not pushed"
+                          % (iid[:8], key, status))
+            else:
+                self.note("%s: could not read remote %s, whose close is still "
+                          "to be applied; not pushed" % (iid[:8], key))
+        self._keep_waiting(waiting)
+
+    def _keep_waiting(self, waiting):
+        """Put the closes that still wait, {item: ticket}, in the state."""
+        self.state.pop("unclosed", None)
+        if waiting:
+            self.state["unclosed"] = waiting
+
+    def _close_pulled(self, caps, items, pulled):
+        """Close the items whose ticket only the pull found closed, as
+        apply_remote_closes does for the first listing. The cursor moves on
+        although one fails: held for one ticket, it would in time hide the
+        changes past the adapter's listing limit."""
+        if not pulled:
+            return
+        # apply_remote_closes reads this list and leaves what it closed in
+        # it. The report needs those of the first listing too.
+        before, self.remote_closed = self.remote_closed, pulled
+        self.note_parent_closes(items, checkpoint.load_sponsors(
+            os.path.join(".work", "config.yml")))
+        self.apply_remote_closes(caps)
+        self.remote_closed = before + self.remote_closed
+
     def commit_gone(self):
         """Flush the run's buffered gone marks into state.
 
@@ -1007,18 +1425,40 @@ class Dispatcher:
                           % p.returncode)
                 return None
             sys.exit("worklog dedupe: pull failed (exit %d)" % p.returncode)
-        tickets = []
-        for raw in p.stdout.splitlines():
-            if not raw.strip():
-                continue
-            try:
-                tickets.append(json.loads(raw))
-            except json.JSONDecodeError:
-                self.note("dedupe: unparseable NDJSON line skipped")
+        tickets, self.unread_lines = self._parse_tickets(p.stdout)
+        for _ in range(self.unread_lines):
+            self.note("dedupe: unparseable NDJSON line skipped")
         # A clean board listing proves the project is reachable (ADR-0004),
         # including on --push-only where pull() never runs.
         self.adapter_ok = True
         return tickets
+
+    @staticmethod
+    def _parse_tickets(text):
+        """(tickets, how many lines were not a JSON object)."""
+        tickets, unread = [], 0
+        for raw in text.splitlines():
+            if not raw.strip():
+                continue
+            try:
+                line = json.loads(raw)
+            except json.JSONDecodeError:
+                line = None
+            if isinstance(line, dict):
+                tickets.append(line)
+            else:
+                unread += 1
+        return tickets, unread
+
+    @staticmethod
+    def _capped(caps, tickets):
+        """Why a listing may be cut short, or None. Every line counts: a
+        listing full of tickets with no marker leaves out marked ones too."""
+        cap = caps.get("listing_cap")
+        if cap and len(tickets) >= cap:
+            return ("the tracker lists at most %d tickets, so some may not "
+                    "have been compared" % cap)
+        return None
 
     def historical_keys_by_item(self):
         """item ULID -> keys that a `link` event ever recorded.
@@ -1162,6 +1602,129 @@ class Dispatcher:
         h = self.last_pushed(iid)
         self.record_push(iid, h, survivor)
 
+    # --- duplicates a race created, in the run that created them (FR-018) ---
+
+    # The other run's ticket is newer than this run's opening listing, or was
+    # missing from it because the tracker's index lagged. This is the lag
+    # allowed for: the second listing reaches back to the opening one, and
+    # this much further.
+    RACE_WINDOW_MS = 60 * 60 * 1000
+    LIST_TRIES = 4
+
+    def list_after_create(self, caps):
+        """(tickets, None) once every ticket this run created is listed, or
+        (whatever was listed, why it cannot be trusted).
+
+        Of two racing runs, the one that lists last sees both tickets, as
+        long as its listing is current. Seeing our own new ticket is the
+        test for that. An adapter with `fresh_listing` answers from the
+        tracker's records, not its search index, so it normally passes at
+        once. Any other adapter is asked again with the push backoff.
+        """
+        fresh = caps.get("fresh_listing") is True
+        since = EPOCH
+        if fresh:
+            # The tracker's own clock, so a wrong local one cannot hide it.
+            # Only the time that passed comes from here.
+            revs = [r.get("rev") for r in self.created_here.values()]
+            if all(revs):       # no rev, no clock to go by: list everything
+                passed = (time.monotonic() - self.listed_at) * 1000
+                first = min(rev_to_ms(r) for r in revs)
+                since = time.strftime(
+                    "%Y-%m-%dT%H:%M:%SZ", time.gmtime(
+                        (first - passed - self.RACE_WINDOW_MS) / 1000))
+        want = {str(r["key"]) for r in self.created_here.values()}
+        delay, tickets, why = self.base_delay, [], None
+        for attempt in range(self.LIST_TRIES):
+            if attempt:
+                time.sleep(delay)
+                delay *= 2
+            p = self.run_adapter("pull", "--since", since,
+                                 *(["--fresh"] if fresh else []))
+            if p.returncode != 0:
+                why = ("the tracker did not list its tickets after this run "
+                       "created one (exit %d)" % p.returncode)
+                if p.returncode == 4:
+                    continue
+                break
+            tickets, unread = self._parse_tickets(p.stdout)
+            if not fresh and self._capped(caps, tickets):
+                why = self._capped(caps, tickets)
+                break
+            if unread:
+                why = "%d listed ticket(s) could not be read" % unread
+                break
+            missing = want - {self._ticket_key(t) for t in tickets}
+            if not missing:
+                return tickets, None
+            why = ("the tracker's listing does not show %s yet, which this "
+                   "run created" % ", ".join(sorted(missing, key=self._key_sort)))
+        return tickets, why
+
+    def check_duplicates(self, caps):
+        """Find items with more than one ticket and say which to keep.
+
+        The opening listing finds a duplicate left by an earlier run, so it
+        stays in every report until somebody repairs it (TR-011). A run that
+        created a ticket lists again, because that is when a race shows. The
+        survivor is the one `dedupe --collapse-agreed` would keep. Nothing
+        is closed here: the coordinator confirms first.
+        """
+        if self.listed is None:
+            self.unchecked.append(
+                "the tracker did not list its tickets" if self.probe_failed
+                else "this adapter cannot list tickets")
+        else:
+            capped = self._capped(caps, self.listed)
+            if capped:
+                self.unchecked.append(capped)
+            if self.unread_lines:
+                self.unchecked.append("%d listed ticket(s) could not be read"
+                                      % self.unread_lines)
+        by_key = {self._ticket_key(t): t for t in self.listed or []}
+        if self.created_here and "pull" in caps["supports"]:
+            again, why = self.list_after_create(caps)
+            by_key.update({self._ticket_key(t): t for t in again})
+            if why and why not in self.unchecked:
+                self.unchecked.append(why)
+        by_key.pop(None, None)
+        # The tracker's listing may lag; what this run did is certain.
+        for iid, resp in self.created_here.items():
+            by_key.setdefault(str(resp["key"]), {
+                "id": iid, "external": {"key": str(resp["key"]),
+                                        "url": resp.get("url")}})
+        if len(by_key) < 2:
+            return
+        items = {i["id"]: i for i in self.fold_items()}
+        groups, _titles = self.group_duplicates(list(by_key.values()), items)
+        for iid, group in sorted(groups.items()):
+            survivor, losers = self.pick_survivor(iid, group, items)
+            mine = str((self.created_here.get(iid) or {}).get("key") or "")
+            rows = []
+            for t in sorted(group, key=lambda t: self._key_sort(self._ticket_key(t))):
+                key = self._ticket_key(t)
+                link = ((t.get("external") or {}).get("url")
+                        or (key == mine and self.created_here[iid].get("url"))
+                        or "no link reported")
+                rows.append((key, link,
+                             self._ticket_closed(t) or key in self.closed_here,
+                             key == mine))
+            # A collapsed extra is closed and keeps its marker. It is settled
+            # unless this run just made one of the group.
+            if not mine and all(closed for key, _l, closed, _m in rows
+                                if key in losers):
+                continue
+            item = items.get(iid) or {}
+            linked = str((item.get("external") or {}).get("key") or "")
+            pushed = str(self.state.get("items", {}).get(iid, {}).get(
+                "last_pushed_key") or "")
+            why = ("the log links the item to it" if survivor == linked
+                   else "this clone last pushed the item to it"
+                   if survivor == pushed else "it is the earliest")
+            self.duplicates.append(
+                (iid, item.get("title") or group[0].get("title") or "",
+                 survivor, why, rows))
+
     def dedupe(self, collapse_agreed=False, show_conflicts=False, dry_run=True,
                check=False):
         """`check=True` (CI gate, #413): exit 1 when any agreed duplicate
@@ -1230,10 +1793,12 @@ class Dispatcher:
         carries a marker, and a GitHub close never writes a log event.
         This is not full pull-sync — title/body are not ingested.
         """
+        self.listed_at = time.monotonic()
         tickets = self.fetch_remote_tickets(caps, fatal=False)
         if tickets is None:
             self.probe_failed = "pull" in caps.get("supports", [])
             return
+        self.listed = tickets
         if not tickets:
             return
         # A deliberate `worklog unlink` leaves `external: {}` (present, empty)
@@ -1276,33 +1841,86 @@ class Dispatcher:
                     (owner["id"], key, owner.get("title") or ""))
                 self.skip_push_ids.add(owner["id"])
 
+    def note_parent_closes(self, items, sponsors):
+        """US-042: what a parent closed in the tracker was closed over.
+
+        The tracker close skips the parent-close guard, so the report names
+        each subtask the guard would have refused for. A subtask the tracker
+        closed too is not open."""
+        by_id = {i["id"]: dict(i) for i in items}
+        for iid, _key, _title in self.remote_closed:
+            if iid in by_id:
+                by_id[iid]["status"] = "done"
+        for iid, _key, _title in self.remote_closed:
+            if not readiness.subtasks(by_id, iid):
+                over = readiness.task_problems(by_id.get(iid) or {},
+                                               bool(sponsors))
+                if over:
+                    self.closed_over[iid] = (over, 0)
+                continue
+            over = readiness.close_problems(by_id, iid, bool(sponsors)) + (
+                [readiness.NO_APPROVAL] if sponsors else [])
+            if over:
+                self.closed_over[iid] = (over, 0)
+        # Children before parents, so what a parent's close records as open
+        # is what stays open, whatever order the tracker listed them in.
+        # A parent has more descendants than any of its children.
+        self.remote_closed.sort(
+            key=lambda c: len(readiness.subtasks(by_id, c[0])))
+
     def apply_remote_closes(self, caps):
         """Close local items whose linked ticket is already closed remotely.
 
         Skip the subsequent push of those items (skip_push_ids): an update
         would rewrite a closed ticket from stale open-log state. After the
         close, record last_pushed_hash against the closed shape so the next
-        run does not treat the status change as dirty.
+        run does not treat the status change as dirty. A close that fails is
+        named, and kept in the state file for _add_waiting_closes.
         """
         if not self.remote_closed:
             return
         if self.dry_run:
             return
         closed = []
-        for iid, key, title in self.remote_closed:
-            if self.worklog("close", iid, "--resolution",
-                            "closed remotely (%s)" % key, fatal=False) is None:
-                self.note("%s: remote %s is closed but could not close "
-                          "locally — run `worklog close %s`"
-                          % (iid[:8], key, iid))
-                continue
-            closed.append((iid, key, title))
+        waiting = self.state.get("unclosed") or {}
+        # `close --from-tracker` believes only these items, and only from a
+        # process this sync started, so a record left by a killed sync opens
+        # nothing.
+        self.state["closed_in_tracker"] = {
+            "pid": os.getpid(), "items": [c[0] for c in self.remote_closed]}
+        self._save_state()
+        # --force: the ticket is already closed on the tracker, so refusing
+        # over open children would only leave permanent drift. The children
+        # stay open locally and keep syncing on their own.
+        try:
+            for iid, key, title in self.remote_closed:
+                if self.worklog("close", iid, "--resolution",
+                                "closed remotely (%s)" % key, "--force",
+                                "--from-tracker",
+                                fatal=False) is None:
+                    self.note("%s: remote %s is closed but could not close "
+                              "locally — run `worklog close %s`"
+                              % (iid[:8], key, iid))
+                    waiting[iid] = key
+                    continue
+                waiting.pop(iid, None)
+                closed.append((iid, key, title))
+        finally:
+            del self.state["closed_in_tracker"]
+            self._keep_waiting(waiting)
+            self._save_state()
         self.remote_closed = closed
         by_id = {i["id"]: i for i in self.fold_items()}
         for iid, key, title in closed:
             item = by_id.get(iid)
             if not item:
                 continue
+            # The report says what the close recorded, not a second reading.
+            forced = item.get("close_forced")
+            self.closed_over.pop(iid, None)
+            if isinstance(forced, dict) and forced.get("over"):
+                self.closed_over[iid] = (forced["over"],
+                                         forced.get("more", 0))
             h = canonical_hash(self.outbound(item, caps))
             self.record_push(iid, h, key)
 
@@ -1426,6 +2044,9 @@ class Dispatcher:
         # Observe even on --push-only: unmarked remotes and closed-on-remote
         # linked items are the gaps push-only cannot see (#385).
         self.observe_remote(caps, items)
+        self._add_waiting_closes(caps, items)
+        self.note_parent_closes(items, checkpoint.load_sponsors(
+            os.path.join(".work", "config.yml")))
         self.apply_remote_closes(caps)
         if self.remote_closed and not self.dry_run:
             items = self.fold_items()
@@ -1433,6 +2054,7 @@ class Dispatcher:
             self.push_items(items, caps, keys or [])
         if pull:
             self.pull(caps, self.fold_items(), keys or [])
+        self.check_duplicates(caps)
         self._save_state()
         self.report()
         # Non-zero so a contested ticket cannot pass unnoticed in CI. The run
@@ -1473,6 +2095,7 @@ class Dispatcher:
         if self.counts["created"]:
             print("hint: %d ticket(s) created; if any might already exist, "
                   "run `worklog dedupe --dry-run`" % self.counts["created"])
+        self._report_duplicates()
         # Before drift: "updated 2" is not the line that catches damage --
         # naming the field that changed on a live ticket is (#238).
         if self.overwrites:
@@ -1498,10 +2121,96 @@ class Dispatcher:
                 else:
                     print("  - %s (%s)  %s — closed locally"
                           % (iid[:8], key, title))
+                if iid in self.closed_over:
+                    print("    closed in the tracker over:")
+                    over, more = self.closed_over[iid]
+                    for why in over:
+                        print("      " + why)
+                    if more:
+                        print("      and %d more" % more)
+                        print("    to see all: worklog readiness %s" % iid)
+                    if not self.dry_run:
+                        print("    to undo: worklog reopen %s" % iid)
         if self.drift:
             print("drift:")
             for line in self.drift:
                 print("  - " + line)
+        # HH-T-006-2 / FR-006. A run that writes no field says so in words.
+        # A create, update, or close wrote a field. A preview that named a
+        # field is in overwrites, so it does not take this line.
+        wrote = (self.counts["created"] or self.counts["updated"]
+                 or self.counts["closed"] or self.overwrites)
+        # HH-S-026 / FR-026. The report names who chose the standing Resume
+        # here text and why. The other text stays on the ticket as a note.
+        self._report_resume_resolution()
+        if not wrote:
+            print("no fields replaced")
+
+    def _report_duplicates(self):
+        """FR-018 in plain text, read top to bottom (NFR-008)."""
+        if self.duplicates:
+            print("duplicate tickets (one item, more than one ticket):")
+        for iid, title, survivor, why, rows in self.duplicates:
+            print("  - %s  %s" % (iid, title))
+            for key, link, closed, mine in rows:
+                print("    %s (%s), %s%s" % (
+                    key, link, "closed" if closed else "open",
+                    ", created by this run" if mine else ""))
+            print("    proposed to keep: %s, because %s" % (survivor, why))
+            if len({closed for _k, _l, closed, _m in rows}) > 1:
+                print("    nothing was closed. Some are open and some are "
+                      "closed, so `worklog dedupe` leaves them: close the "
+                      "extra in the tracker")
+            else:
+                print("    nothing was closed. When the coordinator agrees: "
+                      "worklog dedupe --collapse-agreed")
+            if any(mine for _k, _l, _c, mine in rows):
+                print("    another sync run may have linked the other ticket: "
+                      "merge its log before collapsing")
+        for why in self.unchecked:
+            print("duplicates could not be checked: %s" % why)
+
+    def _report_resume_resolution(self):
+        """Print each Resume here resolution once: on the first sync after
+        it is recorded. The hash of what was printed is kept per item, so a
+        later sync stays quiet until a new resolution replaces it."""
+        raw = self.worklog("fold", fatal=False)
+        if not raw:
+            return
+        try:
+            items = json.loads(raw)
+        except json.JSONDecodeError:
+            return
+        if not isinstance(items, list):
+            return
+        marked = False
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            res = item.get("resume_here_resolution") or {}
+            if not isinstance(res, dict):
+                continue
+            who = (res.get("by") or "").strip()
+            why = (res.get("why") or "").strip()
+            if not who or not why:
+                continue
+            seen = checkpoint.block_hash(json.dumps(res, sort_keys=True))
+            slot = self.item_state(item.get("id") or "")
+            if slot.get("resume_here_reported") == seen:
+                continue
+            slot["resume_here_reported"] = seen
+            marked = True
+            print("Resume here resolved by %s: %s." % (who, why))
+            text = (res.get("text") or "").strip()
+            if text:
+                print("%s stands." % text)
+            if item.get("resume_here_notes"):
+                print("The other text is kept as a note.")
+            refused = (res.get("refused") or "").strip()
+            if refused:
+                print(refused)
+        if marked:
+            self._save_state()
 
 
 def build_parser():
@@ -1512,7 +2221,7 @@ def build_parser():
                     help="print decisions; call no mutating verbs")
     ap.add_argument("--report", dest="dry_run", action="store_true",
                     help="alias of --dry-run: print drift, change nothing "
-                         "(spec §10.5 / post-merge CI)")
+                         "(spec §10.5)")
     ap.add_argument("--keys",
                     help="comma-separated item ULIDs or external keys to ADD "
                          "to the scope. This widens a run; it cannot narrow "
@@ -1537,7 +2246,7 @@ def main(argv=None):
     if not adapter or not os.path.exists(adapter):
         print(LOCAL_ONLY)
         return 0
-    # #413: in a CI-owned repo the post-merge job is the syncer. A second
+    # #413: in a CI-owned repo the worklog-compact job is the syncer. A second
     # checkout pushing by hand is the race that mints duplicates; refuse
     # unless told otherwise. Read-only runs are always fine.
     if (ticketing_config().get("sync_owner") == "ci" and not a.pull_only

@@ -1,5 +1,5 @@
 {
- "git_hash": "4afe45c",
+ "git_hash": "9e3459e",
  "pages": [
   {
    "frozen": false,
@@ -45,7 +45,7 @@
    "frozen": false,
    "page_name": "Index-Traceability",
    "render": "as-is",
-   "render_hash": "b67ead40bf26",
+   "render_hash": "4a5048d12d12",
    "source": "docs/.index/rendered/traceability.md",
    "title": "Traceability Index",
    "truth_state": "current",
@@ -2532,11 +2532,21 @@
    "wiki_key": "item/01M8AP059YQ9G6JJ202A189SGK"
   },
   {
-   "banner": "> **Snapshot** of release v0.1.0 (2026-10-29) \u2014 frozen record. The current version is [[Code-Walkthrough]].",
+   "frozen": false,
+   "page_name": "Ticket-01MAST0VW13XJKZ4FWR9YQ68J2",
+   "render": "as-is",
+   "render_hash": "1cf95ce46e83",
+   "source": "docs/.index/rendered/tickets/01MAST0VW13XJKZ4FWR9YQ68J2.md",
+   "title": "Upgrade the work log scripts from 0.24.12 to 0.25.3",
+   "truth_state": "done",
+   "wiki_key": "item/01MAST0VW13XJKZ4FWR9YQ68J2"
+  },
+  {
+   "banner": "> **Snapshot** of release v0.1.0 (2026-10-29) : frozen record. The current version is [[Code-Walkthrough]].",
    "frozen": true,
    "page_name": "Design-Freeze-2026-10-29_v0.1.0-release",
    "render": "doc+banner",
-   "render_hash": "2ee91120fea4",
+   "render_hash": "32edd53f465c",
    "source": "docs/designs/2026-10-29_v0.1.0-release.md",
    "source_hash": "3a31bb43d80b",
    "title": "Design freeze for v0.1.0",
@@ -2544,11 +2554,11 @@
    "wiki_key": "design/2026-10-29_v0.1.0-release"
   },
   {
-   "banner": "> **Snapshot** of release v0.2.0 (2026-10-30) \u2014 frozen record. The current version is [[Code-Walkthrough]].",
+   "banner": "> **Snapshot** of release v0.2.0 (2026-10-30) : frozen record. The current version is [[Code-Walkthrough]].",
    "frozen": true,
    "page_name": "Design-Freeze-2026-10-30_v0.2.0-release",
    "render": "doc+banner",
-   "render_hash": "e6d12cfc8b4f",
+   "render_hash": "996ba572ac2e",
    "source": "docs/designs/2026-10-30_v0.2.0-release.md",
    "source_hash": "72c6ed065cc7",
    "title": "Design freeze for v0.2.0",
@@ -2556,11 +2566,11 @@
    "wiki_key": "design/2026-10-30_v0.2.0-release"
   },
   {
-   "banner": "> **Snapshot** of release v0.2.1 (2026-10-30) \u2014 frozen record. The current version is [[Code-Walkthrough]].",
+   "banner": "> **Snapshot** of release v0.2.1 (2026-10-30) : frozen record. The current version is [[Code-Walkthrough]].",
    "frozen": true,
    "page_name": "Design-Freeze-2026-10-30_v0.2.1-release",
    "render": "doc+banner",
-   "render_hash": "870c5f2c079b",
+   "render_hash": "e5b389ca8026",
    "source": "docs/designs/2026-10-30_v0.2.1-release.md",
    "source_hash": "7904d5835c07",
    "title": "Design freeze for v0.2.1",
@@ -2568,11 +2578,11 @@
    "wiki_key": "design/2026-10-30_v0.2.1-release"
   },
   {
-   "banner": "> **Snapshot** of release v0.3.0 (2026-10-30) \u2014 frozen record. The current version is [[Code-Walkthrough]].",
+   "banner": "> **Snapshot** of release v0.3.0 (2026-10-30) : frozen record. The current version is [[Code-Walkthrough]].",
    "frozen": true,
    "page_name": "Design-Freeze-2026-10-30_v0.3.0-release",
    "render": "doc+banner",
-   "render_hash": "d8096cdf8835",
+   "render_hash": "e90805a8133c",
    "source": "docs/designs/2026-10-30_v0.3.0-release.md",
    "source_hash": "62ed0061065d",
    "title": "Design freeze for v0.3.0",
@@ -2580,11 +2590,11 @@
    "wiki_key": "design/2026-10-30_v0.3.0-release"
   },
   {
-   "banner": "> **Snapshot** of release v0.4.0 (2026-10-31) \u2014 frozen record. The current version is [[Code-Walkthrough]].",
+   "banner": "> **Snapshot** of release v0.4.0 (2026-10-31) : frozen record. The current version is [[Code-Walkthrough]].",
    "frozen": true,
    "page_name": "Design-Freeze-2026-10-31_v0.4.0-release",
    "render": "doc+banner",
-   "render_hash": "0f6d0004157c",
+   "render_hash": "2e59a759379a",
    "source": "docs/designs/2026-10-31_v0.4.0-release.md",
    "source_hash": "bcbc2eb9a52a",
    "title": "Design freeze for v0.4.0",
@@ -2592,11 +2602,11 @@
    "wiki_key": "design/2026-10-31_v0.4.0-release"
   },
   {
-   "banner": "> **Snapshot** of release v0.4.1 (2026-11-03) \u2014 frozen record. The current version is [[Code-Walkthrough]].",
+   "banner": "> **Snapshot** of release v0.4.1 (2026-11-03) : frozen record. The current version is [[Code-Walkthrough]].",
    "frozen": true,
    "page_name": "Design-Freeze-2026-11-03_v0.4.1-release",
    "render": "doc+banner",
-   "render_hash": "8c970bea8149",
+   "render_hash": "2fbd9a36d688",
    "source": "docs/designs/2026-11-03_v0.4.1-release.md",
    "source_hash": "743a9903c2d8",
    "title": "Design freeze for v0.4.1",
@@ -2604,11 +2614,11 @@
    "wiki_key": "design/2026-11-03_v0.4.1-release"
   },
   {
-   "banner": "> **Current** \u2014 this is the living version; regenerated at 2026-11-03T23:10:26Z. Historical snapshots are linked from [[Index-Releases]].",
+   "banner": "> **Current** : this is the living version; regenerated at 2026-11-03T23:10:26Z. Historical snapshots are linked from [[Index-Releases]].",
    "frozen": false,
    "page_name": "Code-Walkthrough",
    "render": "doc+banner",
-   "render_hash": "5beec4f7a0c4",
+   "render_hash": "91bea77c5d44",
    "source": "docs/designs/current_code_walkthrough.md",
    "source_hash": "590c234b3df6",
    "title": "PRD Forge Viewer code walkthrough",
@@ -2616,11 +2626,11 @@
    "wiki_key": "design/current-code-walkthrough"
   },
   {
-   "banner": "> **Current** \u2014 this is the living version; regenerated at 2026-11-03T23:10:26Z. Historical snapshots are linked from [[Index-Releases]].",
+   "banner": "> **Current** : this is the living version; regenerated at 2026-11-03T23:10:26Z. Historical snapshots are linked from [[Index-Releases]].",
    "frozen": false,
    "page_name": "Design-Doc",
    "render": "doc+banner",
-   "render_hash": "157073c110e2",
+   "render_hash": "909d0e0848ee",
    "source": "docs/designs/current_design_doc.md",
    "source_hash": "1b555cfd58b7",
    "title": "PRD Forge Viewer design document",
@@ -2628,11 +2638,11 @@
    "wiki_key": "design/current-design-doc"
   },
   {
-   "banner": "> **Current** \u2014 this is the living version. Historical snapshots are linked from [[Index-Releases]].",
+   "banner": "> **Current** : this is the living version. Historical snapshots are linked from [[Index-Releases]].",
    "frozen": false,
    "page_name": "Open-a-PRD-set",
    "render": "doc+banner",
-   "render_hash": "cff78cfb1c56",
+   "render_hash": "39d4896c0fb3",
    "source": "docs/user_guide/01-open-a-set.md",
    "source_hash": "cd0af41691e0",
    "title": "Open a PRD set",
@@ -2640,11 +2650,11 @@
    "wiki_key": "guide/01-open-a-set"
   },
   {
-   "banner": "> **Current** \u2014 this is the living version. Historical snapshots are linked from [[Index-Releases]].",
+   "banner": "> **Current** : this is the living version. Historical snapshots are linked from [[Index-Releases]].",
    "frozen": false,
    "page_name": "Read-sections-and-items",
    "render": "doc+banner",
-   "render_hash": "c3cef7e4fd6b",
+   "render_hash": "b59446cee588",
    "source": "docs/user_guide/02-read-sections.md",
    "source_hash": "1261b22d6e16",
    "title": "Read sections and items",
@@ -2652,11 +2662,11 @@
    "wiki_key": "guide/02-read-sections"
   },
   {
-   "banner": "> **Current** \u2014 this is the living version. Historical snapshots are linked from [[Index-Releases]].",
+   "banner": "> **Current** : this is the living version. Historical snapshots are linked from [[Index-Releases]].",
    "frozen": false,
    "page_name": "See-the-grades",
    "render": "doc+banner",
-   "render_hash": "7f403161e12d",
+   "render_hash": "cecc4d7297c7",
    "source": "docs/user_guide/03-grades.md",
    "source_hash": "44e0114a66d8",
    "title": "See the grades",
@@ -2664,11 +2674,11 @@
    "wiki_key": "guide/03-grades"
   },
   {
-   "banner": "> **Current** \u2014 this is the living version. Historical snapshots are linked from [[Index-Releases]].",
+   "banner": "> **Current** : this is the living version. Historical snapshots are linked from [[Index-Releases]].",
    "frozen": false,
    "page_name": "Search-a-set",
    "render": "doc+banner",
-   "render_hash": "f9b449fa2733",
+   "render_hash": "04b55b6f20d9",
    "source": "docs/user_guide/04-search.md",
    "source_hash": "094fae2d9d1d",
    "title": "Search a set",
@@ -2676,11 +2686,11 @@
    "wiki_key": "guide/04-search"
   },
   {
-   "banner": "> **Current** \u2014 this is the living version. Historical snapshots are linked from [[Index-Releases]].",
+   "banner": "> **Current** : this is the living version. Historical snapshots are linked from [[Index-Releases]].",
    "frozen": false,
    "page_name": "Live-updates",
    "render": "doc+banner",
-   "render_hash": "e4d55f4f7e58",
+   "render_hash": "a05c09fa5cec",
    "source": "docs/user_guide/05-live-updates.md",
    "source_hash": "2cbd58f175aa",
    "title": "Live updates",
@@ -2688,11 +2698,11 @@
    "wiki_key": "guide/05-live-updates"
   },
   {
-   "banner": "> **Current** \u2014 this is the living version. Historical snapshots are linked from [[Index-Releases]].",
+   "banner": "> **Current** : this is the living version. Historical snapshots are linked from [[Index-Releases]].",
    "frozen": false,
    "page_name": "Export-themes",
    "render": "doc+banner",
-   "render_hash": "3d7a4666a4aa",
+   "render_hash": "3a2968868ad3",
    "source": "docs/user_guide/06-themes.md",
    "source_hash": "425ddaf92e2a",
    "title": "Export themes",
@@ -2700,11 +2710,11 @@
    "wiki_key": "guide/06-themes"
   },
   {
-   "banner": "> **Current** \u2014 this is the living version. Historical snapshots are linked from [[Index-Releases]].",
+   "banner": "> **Current** : this is the living version. Historical snapshots are linked from [[Index-Releases]].",
    "frozen": false,
    "page_name": "Export-and-print",
    "render": "doc+banner",
-   "render_hash": "316f64396e57",
+   "render_hash": "b930ddfe32fb",
    "source": "docs/user_guide/07-export-and-print.md",
    "source_hash": "9498686044cb",
    "title": "Export and print",
@@ -2712,11 +2722,11 @@
    "wiki_key": "guide/07-export-and-print"
   },
   {
-   "banner": "> **Current** \u2014 this is the living version. Historical snapshots are linked from [[Index-Releases]].",
+   "banner": "> **Current** : this is the living version. Historical snapshots are linked from [[Index-Releases]].",
    "frozen": false,
    "page_name": "User-Guide",
    "render": "doc+banner",
-   "render_hash": "45dc0c253ae2",
+   "render_hash": "8a9daf546524",
    "source": "docs/user_guide/index.md",
    "source_hash": "867a9de95450",
    "title": "User Guide",
@@ -2724,11 +2734,11 @@
    "wiki_key": "guide/index"
   },
   {
-   "banner": "> **Current** \u2014 completed plan; plans are frozen once written, a changed design gets a new plan.",
+   "banner": "> **Current** : completed plan; plans are frozen once written, a changed design gets a new plan.",
    "frozen": true,
    "page_name": "Plan-plan-1-open-and-grades",
    "render": "doc+banner",
-   "render_hash": "faa2cf5db857",
+   "render_hash": "329b5d47b23b",
    "source": "docs/plans/2026-10-28-plan-1-open-and-grades.md",
    "source_hash": "00d7dea306c1",
    "title": "Plan 1, open a PRD set and see its grades",
@@ -2736,11 +2746,11 @@
    "wiki_key": "plan/2026-10-28-plan-1-open-and-grades"
   },
   {
-   "banner": "> **Current** \u2014 completed plan; plans are frozen once written, a changed design gets a new plan.",
+   "banner": "> **Current** : completed plan; plans are frozen once written, a changed design gets a new plan.",
    "frozen": true,
    "page_name": "Plan-plan-2-launcher-and-settings",
    "render": "doc+banner",
-   "render_hash": "da97be759b32",
+   "render_hash": "ccb5fc9bd81b",
    "source": "docs/plans/2026-10-28-plan-2-launcher-and-settings.md",
    "source_hash": "64f676107f4a",
    "title": "Plan 2, the prdf launcher, known locations, and the last set",
@@ -2748,11 +2758,11 @@
    "wiki_key": "plan/2026-10-28-plan-2-launcher-and-settings"
   },
   {
-   "banner": "> **Current** \u2014 completed plan; plans are frozen once written, a changed design gets a new plan.",
+   "banner": "> **Current** : completed plan; plans are frozen once written, a changed design gets a new plan.",
    "frozen": true,
    "page_name": "Plan-plan-3-reading",
    "render": "doc+banner",
-   "render_hash": "179e7b6159a3",
+   "render_hash": "140e5ac79c8c",
    "source": "docs/plans/2026-10-28-plan-3-reading.md",
    "source_hash": "0ae0926212dd",
    "title": "Plan 3: read sections, items, and references",
@@ -2760,11 +2770,11 @@
    "wiki_key": "plan/2026-10-28-plan-3-reading"
   },
   {
-   "banner": "> **Current** \u2014 completed plan; plans are frozen once written, a changed design gets a new plan.",
+   "banner": "> **Current** : completed plan; plans are frozen once written, a changed design gets a new plan.",
    "frozen": true,
    "page_name": "Plan-plan-4-search",
    "render": "doc+banner",
-   "render_hash": "3540da9ce29a",
+   "render_hash": "fe81dfd584ac",
    "source": "docs/plans/2026-10-28-plan-4-search.md",
    "source_hash": "a4c654e8f794",
    "title": "Plan 4: search with ranked results",
@@ -2772,11 +2782,11 @@
    "wiki_key": "plan/2026-10-28-plan-4-search"
   },
   {
-   "banner": "> **Current** \u2014 completed plan; plans are frozen once written, a changed design gets a new plan.",
+   "banner": "> **Current** : completed plan; plans are frozen once written, a changed design gets a new plan.",
    "frozen": true,
    "page_name": "Plan-release-1-completion",
    "render": "doc+banner",
-   "render_hash": "5fbb2b8f8314",
+   "render_hash": "0feb60c10862",
    "source": "docs/plans/2026-10-28-release-1-completion.md",
    "source_hash": "7b5163d2505c",
    "title": "Release 1 completion: build the 15 remaining requirements",
@@ -2784,11 +2794,11 @@
    "wiki_key": "plan/2026-10-28-release-1-completion"
   },
   {
-   "banner": "> **Current** \u2014 completed plan; plans are frozen once written, a changed design gets a new plan.",
+   "banner": "> **Current** : completed plan; plans are frozen once written, a changed design gets a new plan.",
    "frozen": true,
    "page_name": "Plan-plan-5-live",
    "render": "doc+banner",
-   "render_hash": "19b3fcdcbe9e",
+   "render_hash": "75ffe6f77594",
    "source": "docs/plans/2026-10-29-plan-5-live.md",
    "source_hash": "385741724043",
    "title": "Plan 5: live updates from the authoring tools",
@@ -2796,11 +2806,11 @@
    "wiki_key": "plan/2026-10-29-plan-5-live"
   },
   {
-   "banner": "> **Current** \u2014 completed plan; plans are frozen once written, a changed design gets a new plan.",
+   "banner": "> **Current** : completed plan; plans are frozen once written, a changed design gets a new plan.",
    "frozen": true,
    "page_name": "Plan-plan-6-themes",
    "render": "doc+banner",
-   "render_hash": "bed67b939cc6",
+   "render_hash": "015f463b7358",
    "source": "docs/plans/2026-10-29-plan-6-themes.md",
    "source_hash": "f6a9eda99bb3",
    "title": "Plan 6: export themes",
@@ -2808,11 +2818,11 @@
    "wiki_key": "plan/2026-10-29-plan-6-themes"
   },
   {
-   "banner": "> **Current** \u2014 completed plan; plans are frozen once written, a changed design gets a new plan.",
+   "banner": "> **Current** : completed plan; plans are frozen once written, a changed design gets a new plan.",
    "frozen": true,
    "page_name": "Plan-plan-7-export",
    "render": "doc+banner",
-   "render_hash": "5fff3e10dff3",
+   "render_hash": "dc04ef7b8589",
    "source": "docs/plans/2026-10-29-plan-7-export.md",
    "source_hash": "eaa80e573130",
    "title": "Plan 7: PDF and Word export, print, and the Draft mark",
@@ -2820,11 +2830,11 @@
    "wiki_key": "plan/2026-10-29-plan-7-export"
   },
   {
-   "banner": "> **Current** \u2014 completed plan; plans are frozen once written, a changed design gets a new plan.",
+   "banner": "> **Current** : completed plan; plans are frozen once written, a changed design gets a new plan.",
    "frozen": true,
    "page_name": "Plan-plan-8-closeout",
    "render": "doc+banner",
-   "render_hash": "6d0becdd8e2d",
+   "render_hash": "3b1a86a8c8f8",
    "source": "docs/plans/2026-10-29-plan-8-closeout.md",
    "source_hash": "85410b25f69f",
    "title": "Plan 8: close out release 1",
@@ -2832,11 +2842,11 @@
    "wiki_key": "plan/2026-10-29-plan-8-closeout"
   },
   {
-   "banner": "> **Current** \u2014 completed plan; plans are frozen once written, a changed design gets a new plan.",
+   "banner": "> **Current** : completed plan; plans are frozen once written, a changed design gets a new plan.",
    "frozen": true,
    "page_name": "Plan-plan-9-diagrams-design",
    "render": "doc+banner",
-   "render_hash": "bcc12d01898d",
+   "render_hash": "1ec03ad4b472",
    "source": "docs/plans/2026-10-30-plan-9-diagrams-design.md",
    "source_hash": "c17373d5fb4b",
    "title": "Plan 9: diagrams as images, optional grades, and a better layout",
@@ -2844,11 +2854,11 @@
    "wiki_key": "plan/2026-10-30-plan-9-diagrams-design"
   },
   {
-   "banner": "> **Current** \u2014 completed plan; plans are frozen once written, a changed design gets a new plan.",
+   "banner": "> **Current** : completed plan; plans are frozen once written, a changed design gets a new plan.",
    "frozen": true,
    "page_name": "Plan-plan-10-prd-findings-backlog",
    "render": "doc+banner",
-   "render_hash": "363b81c0430d",
+   "render_hash": "517bb2525214",
    "source": "docs/plans/2026-10-31-plan-10-prd-findings-backlog.md",
    "source_hash": "fec799a00371",
    "title": "Plan 10: PRD catch-up, grade findings, backlog navigation, and release 0.4.0",
@@ -2856,11 +2866,11 @@
    "wiki_key": "plan/2026-10-31-plan-10-prd-findings-backlog"
   },
   {
-   "banner": "> **Current** \u2014 plan in flight; plans are frozen once written, a changed design gets a new plan.",
+   "banner": "> **Current** : plan in flight; plans are frozen once written, a changed design gets a new plan.",
    "frozen": true,
    "page_name": "Plan-professional-print-layout",
    "render": "doc+banner",
-   "render_hash": "3caa3c261760",
+   "render_hash": "9a1909b221b0",
    "source": "docs/plans/2026-11-16-professional-print-layout.md",
    "source_hash": "322938439378",
    "title": "Professional print layout for PDF and Word export",
@@ -2868,11 +2878,11 @@
    "wiki_key": "plan/2026-11-16-professional-print-layout"
   },
   {
-   "banner": "> **Current** \u2014 this is the living version; regenerated at 2026-11-26T01:02:28Z. Historical snapshots are linked from [[Index-Releases]].",
+   "banner": "> **Current** : this is the living version; regenerated at 2026-12-26T18:32:46Z. Historical snapshots are linked from [[Index-Releases]].",
    "frozen": false,
    "page_name": "Roadmap",
    "render": "doc+banner",
-   "render_hash": "8895b340ed87",
+   "render_hash": "147f0dd764ca",
    "source": "docs/roadmap.md",
    "source_hash": "ecd09b75937d",
    "title": "Roadmap",
@@ -2880,11 +2890,11 @@
    "wiki_key": "roadmap"
   },
   {
-   "banner": "> **Snapshot** of release v0.1.0 (2026-10-29) \u2014 frozen record. The current version is [[Roadmap]].",
+   "banner": "> **Snapshot** of release v0.1.0 (2026-10-29) : frozen record. The current version is [[Roadmap]].",
    "frozen": true,
    "page_name": "Roadmap-2026-10-29_v0.1.0-release",
    "render": "doc+banner",
-   "render_hash": "19f2a156e37e",
+   "render_hash": "98b3f6927c71",
    "source": "docs/roadmap/2026-10-29_v0.1.0-release.md",
    "source_hash": "8a3db55a7dcd",
    "title": "Roadmap",
@@ -2892,11 +2902,11 @@
    "wiki_key": "roadmap-snapshot/2026-10-29_v0.1.0-release"
   },
   {
-   "banner": "> **Snapshot** of release v0.2.0 (2026-10-30) \u2014 frozen record. The current version is [[Roadmap]].",
+   "banner": "> **Snapshot** of release v0.2.0 (2026-10-30) : frozen record. The current version is [[Roadmap]].",
    "frozen": true,
    "page_name": "Roadmap-2026-10-30_v0.2.0-release",
    "render": "doc+banner",
-   "render_hash": "f901ac3d96e8",
+   "render_hash": "802ca9ab8410",
    "source": "docs/roadmap/2026-10-30_v0.2.0-release.md",
    "source_hash": "6422f0426f5d",
    "title": "Roadmap",
@@ -2904,11 +2914,11 @@
    "wiki_key": "roadmap-snapshot/2026-10-30_v0.2.0-release"
   },
   {
-   "banner": "> **Snapshot** of release v0.2.1 (2026-10-30) \u2014 frozen record. The current version is [[Roadmap]].",
+   "banner": "> **Snapshot** of release v0.2.1 (2026-10-30) : frozen record. The current version is [[Roadmap]].",
    "frozen": true,
    "page_name": "Roadmap-2026-10-30_v0.2.1-release",
    "render": "doc+banner",
-   "render_hash": "5b8bfbab3f22",
+   "render_hash": "9df2cc68eab7",
    "source": "docs/roadmap/2026-10-30_v0.2.1-release.md",
    "source_hash": "948bfaf1486d",
    "title": "Roadmap",
@@ -2916,11 +2926,11 @@
    "wiki_key": "roadmap-snapshot/2026-10-30_v0.2.1-release"
   },
   {
-   "banner": "> **Snapshot** of release v0.3.0 (2026-10-30) \u2014 frozen record. The current version is [[Roadmap]].",
+   "banner": "> **Snapshot** of release v0.3.0 (2026-10-30) : frozen record. The current version is [[Roadmap]].",
    "frozen": true,
    "page_name": "Roadmap-2026-10-30_v0.3.0-release",
    "render": "doc+banner",
-   "render_hash": "aeb10bee5ae1",
+   "render_hash": "b6e3228640e1",
    "source": "docs/roadmap/2026-10-30_v0.3.0-release.md",
    "source_hash": "12d2cd53cb4a",
    "title": "Roadmap",
@@ -2928,11 +2938,11 @@
    "wiki_key": "roadmap-snapshot/2026-10-30_v0.3.0-release"
   },
   {
-   "banner": "> **Snapshot** of release v0.4.0 (2026-10-31) \u2014 frozen record. The current version is [[Roadmap]].",
+   "banner": "> **Snapshot** of release v0.4.0 (2026-10-31) : frozen record. The current version is [[Roadmap]].",
    "frozen": true,
    "page_name": "Roadmap-2026-10-31_v0.4.0-release",
    "render": "doc+banner",
-   "render_hash": "eea3595a04d7",
+   "render_hash": "3a238de4c7c5",
    "source": "docs/roadmap/2026-10-31_v0.4.0-release.md",
    "source_hash": "c7b69b57ce3f",
    "title": "Roadmap",
@@ -2940,11 +2950,11 @@
    "wiki_key": "roadmap-snapshot/2026-10-31_v0.4.0-release"
   },
   {
-   "banner": "> **Snapshot** of release v0.4.1 (2026-11-03) \u2014 frozen record. The current version is [[Roadmap]].",
+   "banner": "> **Snapshot** of release v0.4.1 (2026-11-03) : frozen record. The current version is [[Roadmap]].",
    "frozen": true,
    "page_name": "Roadmap-2026-11-03_v0.4.1-release",
    "render": "doc+banner",
-   "render_hash": "8907223819bf",
+   "render_hash": "1a6b742c0782",
    "source": "docs/roadmap/2026-11-03_v0.4.1-release.md",
    "source_hash": "2847440c4102",
    "title": "Roadmap",

@@ -25,6 +25,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fold import fold, CLOSED_STATUSES
 
 LEDGER = ".work/published.jsonl"  # folded via published.load(); leftover .json is a read fallback
+# Full history, archive included. Compaction evicts closed snapshots from
+# done.jsonl into archive.jsonl; a todo+done fold forgets those items, so
+# every plan they belonged to flips back to "planned" and the nightly
+# compaction PR fails pre-commit on sidecar drift. Derived IA metadata must
+# not depend on where compaction happened to file an item.
+LOG_PATHS = (".work/todo.jsonl", ".work/done.jsonl", ".work/archive.jsonl")
 INDEX_DIR = "docs/.index"
 INVENTORY = os.path.join(INDEX_DIR, "_inventory.json")
 
@@ -111,7 +117,7 @@ def _scalar(v):
             if sep:
                 out[pk.strip()] = _scalar(pv.strip())
         return out
-    if re.fullmatch(r"-?\d+", v):
+    if re.fullmatch(r"-?(0|[1-9]\d*)", v):  # 03087172 stays a str (#209)
         return int(v)
     if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
         return v[1:-1]
@@ -137,11 +143,11 @@ def dump_simple_yaml(meta):
         elif v is None:
             out.append("%s: null" % k)
         elif isinstance(v, str) and re.fullmatch(r"-?\d+", v):
-            # Round-trip safety: _scalar() turns an all-digit string back
-            # into an int, so writing it bare loses the type and, with a
-            # leading zero, the value ("0123456" -> 123456). Quoting reaches
-            # _scalar's quote-strip branch first. Matters most for git shas,
-            # where a corrupted value still looks like a sha.
+            # Round-trip safety: _scalar() turns an all-digit string without
+            # a leading zero back into an int, so writing it bare loses the
+            # type ("1234567" -> 1234567); a leading zero now stays a string
+            # (#209). Quoting reaches _scalar's quote-strip branch first.
+            # Matters most for git shas, which must stay strings.
             out.append('%s: "%s"' % (k, v))
         else:
             out.append("%s: %s" % (k, v))
@@ -347,7 +353,7 @@ def build_records(ledger=None, paths=None, fold_paths=None,
     normalizer only ever adds what the artifact could not say."""
     ledger = load_ledger() if ledger is None else ledger
     paths = doc_paths() if paths is None else paths
-    fr = fold(fold_paths or (".work/todo.jsonl", ".work/done.jsonl"))
+    fr = fold(fold_paths or LOG_PATHS)
     records = {}
     for path in paths:
         doc_type = classify(path)
