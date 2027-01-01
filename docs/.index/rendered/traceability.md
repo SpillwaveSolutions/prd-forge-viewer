@@ -2,6 +2,9 @@
 
 _The evidence chain: plan → item → ticket → code → release, forward and backward. Generated from `docs/.index/_graph.json`; do not edit._
 
+### Upgrade the work log scripts from 0.25.3 to 0.25.4
+`01MB8VKJJZDWGHFWNEMS9Z2YH4` · status: done
+
 ### Upgrade the work log scripts from 0.24.12 to 0.25.3
 `01MAST0VW13XJKZ4FWR9YQ68J2` · status: done
 
